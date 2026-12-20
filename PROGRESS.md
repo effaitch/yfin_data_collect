@@ -6,6 +6,10 @@ This file tracks the implementation of features and planned optimizations for th
 
 ## 📈 Current Status
 
+- **2026-12-20**: every stored daily series sits on Yahoo's current adjustment base (YFIN-ADJUSTMENT-BASE-01: 125,349
+  rows replaced, 32 inserted; the weekly job now replaces re-based and revised rows). Open: daily bars still arrive
+  once a week (Saturday 12:10 UTC); the crypto tickers' Saturday bar is unfinished until the next run replaces it.
+
 - **2026-11-24**: daily rows Yahoo returned without prices are no longer stored, and the 36 stored ones (Fridays
   2026-11-13 and 11-20) are filled (DATA-YFIN-FRIDAY-CLOSE-01). `^NDX` history is in the table. Open: stored rows of
   different weeks can sit on different adjustment bases (YFIN-ADJUSTMENT-BASE-01); daily bars arrive once a week.

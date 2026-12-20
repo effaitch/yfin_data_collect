@@ -47,7 +47,8 @@ def test_a_priceless_row_is_replaced_and_never_added(tmp_path):
     assert _master(h) == {"2026-11-19": 145.98, "2026-11-20": 125.53, "2026-11-23": 165.05}
 
 
-def test_a_complete_stored_row_keeps_its_first_version(tmp_path):
+def test_a_rebased_stored_row_is_replaced_by_the_download(tmp_path):
+    """YFIN-ADJUSTMENT-BASE-01: after a dividend Yahoo re-bases the whole history; the master follows the download."""
     h = dh.DailyDataHandler(["NVDA"], str(tmp_path))
     raw = Path(h.raw_folder) / "NVDA_1d.parquet"
     _frame([("2026-11-19", 145.98, 158.13, 145.71, 152.92, 322940100)]).to_parquet(raw, index=False)
@@ -55,4 +56,31 @@ def test_a_complete_stored_row_keeps_its_first_version(tmp_path):
     _frame([("2026-11-19", 140.00, 150.0, 139.0, 149.0, 322940100),          # a re-based value from the vendor
             ("2026-11-20", 125.53, 142.5, 124.9, 141.0, 626274300)]).to_parquet(raw, index=False)
     h.check_new_date()
-    assert _master(h) == {"2026-11-19": 145.98, "2026-11-20": 125.53}        # unchanged behaviour for complete rows
+    assert _master(h) == {"2026-11-19": 140.00, "2026-11-20": 125.53}
+    changed = pd.read_parquet(Path(h.processed_folder) / "NVDA_1d.parquet")
+    assert sorted(str(i)[:10] for i in changed.index) == ["2026-11-19", "2026-11-20"]   # both rows go to the upload
+
+
+def test_rounding_differences_do_not_count_and_dropped_days_are_kept(tmp_path):
+    h = dh.DailyDataHandler(["NVDA"], str(tmp_path))
+    raw = Path(h.raw_folder) / "NVDA_1d.parquet"
+    _frame([("2026-11-18", 150.96, 159.70, 150.40, 159.19, 349791400),
+            ("2026-11-19", 145.98, 158.13, 145.71, 152.92, 322940100)]).to_parquet(raw, index=False)
+    h.check_new_date()
+    # the next download lacks 11-18 (Yahoo dropped it) and differs on 11-19 only in the sixth figure
+    _frame([("2026-11-19", 145.980001, 158.13, 145.71, 152.92, 322940100)]).to_parquet(raw, index=False)
+    h.check_new_date()
+    assert _master(h) == {"2026-11-18": 150.96, "2026-11-19": 145.98}
+    assert not (Path(h.processed_folder) / "NVDA_1d.parquet").exists() or \
+        pd.read_parquet(Path(h.processed_folder) / "NVDA_1d.parquet").empty
+
+
+def test_restated_rows_helper():
+    master = _frame([("2026-11-19", 145.98, 158.13, 145.71, 152.92, 322940100),
+                     ("2026-11-20", 125.53, 142.5, 124.9, 141.0, 626274300)]).set_index("Date")
+    down = _frame([("2026-11-19", 140.00, 158.13, 145.71, 152.92, 322940100),
+                   ("2026-11-20", 125.53, 142.5, 124.9, 141.0, 626274300),
+                   ("2026-11-23", 165.05, 166.0, 150.0, 151.0, 500000000)]).set_index("Date")
+    out = dh.restated_rows(master, down)
+    assert [str(i)[:10] for i in out.index] == ["2026-11-19"]
+    assert float(out["Close"].iloc[0]) == 140.00

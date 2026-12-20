@@ -50,7 +50,7 @@ def test_a_stored_row_without_a_close_is_sent_again_when_yahoo_has_it():
 def test_upload_fills_only_rows_that_have_no_close():
     q = bu.upload_query("yfin", "ticker,timeframe,timestamp,open,high,low,close,volume")
     assert "ON CONFLICT (ticker, timeframe, timestamp) DO UPDATE SET" in q
-    assert q.rstrip().endswith("WHERE yfin.close IS NULL OR yfin.close = 'NaN'")
+    assert "WHERE yfin.close IS NULL OR yfin.close = 'NaN' OR abs(yfin.close - EXCLUDED.close)" in q   # + re-based rows (YFIN-ADJUSTMENT-BASE-01)
     assert "DO NOTHING" not in q
     conn = MagicMock()
     with patch.object(bu, "execute_values") as ev:
@@ -67,3 +67,29 @@ def test_priceless_timestamps_query_reads_null_and_nan():
     sql, params = cur.execute.call_args.args
     assert "close IS NULL OR close = 'NaN'" in sql and params == ("NVDA", "1d")
     assert len(out) == 1
+
+
+# ── YFIN-ADJUSTMENT-BASE-01 ─────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_rebased_stored_row_is_sent_again():
+    df = _df([("2026-11-18", 159.19, 159.70, 150.40, 150.96, 349791400.0),
+              ("2026-11-19", 152.92, 158.13, 145.71, 145.98, 322940100.0),
+              ("2026-11-20", 141.0, 142.5, 124.9, 125.53, 626274300.0)])
+    stored = {pd.Timestamp("2026-11-18", tz="UTC"): 151.20,        # on the old base
+              pd.Timestamp("2026-11-19", tz="UTC"): 145.980001,    # rounding only
+              pd.Timestamp("2026-11-20", tz="UTC"): 125.53}
+    out = bu.select_rows_to_upload(df, pd.Timestamp("2026-11-20", tz="UTC"), [], stored)
+    assert [str(t)[:10] for t in out["timestamp"]] == ["2026-11-18"]
+
+
+def test_without_stored_closes_the_old_rule_stands():
+    df = _df([("2026-11-19", 152.92, 158.13, 145.71, 145.98, 322940100.0),
+              ("2026-11-20", 141.0, 142.5, 124.9, 125.53, 626274300.0)])
+    out = bu.select_rows_to_upload(df, pd.Timestamp("2026-11-19", tz="UTC"), [], None)
+    assert [str(t)[:10] for t in out["timestamp"]] == ["2026-11-20"]
+
+
+def test_upload_query_replaces_a_differing_close_and_leaves_an_equal_one():
+    q = bu.upload_query("yfin", "ticker,timeframe,timestamp,open,high,low,close,volume")
+    assert "yfin.close IS NULL OR yfin.close = 'NaN'" in q
+    assert "abs(yfin.close - EXCLUDED.close) > 1e-05 * abs(EXCLUDED.close)" in q

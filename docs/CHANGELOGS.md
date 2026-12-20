@@ -2,6 +2,16 @@
 
 ---
 
+## [Fix] — 2026-12-20 (adjustment base: YFIN-ADJUSTMENT-BASE-01)
+
+- `src/DailyDataHandler.py`: a stored day whose values differ from the download (Yahoo re-based the history after a
+  dividend or split, or revised a bar) is replaced by the download; days Yahoo dropped are kept.
+- `src/backfill_combined_parquet_local.py`: daily rows whose stored close differs from the file's are sent again and
+  replaced (`upload_query` WHERE close empty or differs beyond 1e-5 relative).
+- `src/rebase_daily.py` (new, one-off; wrapper job `yfin_rebase_daily`): 125,349 rows replaced and 32 inserted on
+  2026-12-20, backups under `~/.local/state/yfin_rebase/`. 16 tests pass. Session
+  `docs/sessions/2026-12-20-adjustment-base-fix.md`.
+
 ## [Fix] — 2026-11-24 (daily rows without prices: DATA-YFIN-FRIDAY-CLOSE-01)
 
 - `src/DailyDataHandler.py`: a downloaded row without a close is not added to the master file, and a stored one is

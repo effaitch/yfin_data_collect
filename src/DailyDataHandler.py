@@ -25,6 +25,37 @@ logging.basicConfig(
     ]
 )
 
+
+# YFIN-ADJUSTMENT-BASE-01: a stored value that differs from the download by more than this relative amount is a
+# re-based (or revised) value, not rounding. Yahoo serves about six significant figures.
+REBASE_REL_TOL = 1e-5
+_PRICE_COLS = ("Open", "High", "Low", "Close")
+
+
+def restated_rows(master: pd.DataFrame, download: pd.DataFrame) -> pd.DataFrame:
+    """The download's rows for days the master already holds whose prices or volume differ from the master.
+
+    Both frames are indexed by date and hold complete rows (no missing close). Returns an empty frame when nothing
+    differs.
+    """
+    common = master.index.intersection(download.index)
+    if len(common) == 0:
+        return download.iloc[0:0]
+    m = master.loc[common]
+    d = download.loc[common]
+    differs = pd.Series(False, index=common)
+    for col in _PRICE_COLS:
+        if col in m.columns and col in d.columns:
+            mv = pd.to_numeric(m[col], errors="coerce")
+            dv = pd.to_numeric(d[col], errors="coerce")
+            differs |= ((mv - dv).abs() > REBASE_REL_TOL * dv.abs()).fillna(False)
+    if "Volume" in m.columns and "Volume" in d.columns:
+        mv = pd.to_numeric(m["Volume"], errors="coerce")
+        dv = pd.to_numeric(d["Volume"], errors="coerce")
+        differs |= ((mv - dv).abs() > REBASE_REL_TOL * dv.abs().clip(lower=1.0)).fillna(False)
+    return d.loc[differs[differs].index]
+
+
 class DailyDataHandler:
     def __init__(self, tickers, base_folder):
         # Ensure tickers are upper case
@@ -253,16 +284,27 @@ class DailyDataHandler:
 
                 new_rows = raw_df.loc[~raw_df.index.isin(transf_df.index)]
 
-                # If there are new rows, append to the transformed file
-                if not new_rows.empty:
-                    new_rows.to_parquet(processed_path)
-                    logging.info(f"✅ New daily data detected and saved to: {processed_path}")
+                # YFIN-ADJUSTMENT-BASE-01: Yahoo's download is adjusted for dividends and splits back to the first
+                # day, so after each one the whole history moves onto a new base. The master file used to keep the
+                # first version of every complete row, leaving rows of different weeks on different bases (and an
+                # unfinished bar stored on a run day for good). A stored day whose values differ from today's
+                # download is now replaced by the download; the days Yahoo no longer returns are kept.
+                restated = restated_rows(transf_df, raw_df)
 
-                    combined = pd.concat([transf_df, new_rows])
+                if not new_rows.empty or not restated.empty:
+                    changed = pd.concat([new_rows, restated]).sort_index()
+                    changed.to_parquet(processed_path)
+                    if not new_rows.empty:
+                        logging.info(f"✅ New daily data detected ({len(new_rows)} rows) saved to: {processed_path}")
+                    if not restated.empty:
+                        logging.info(f"🔁 {len(restated)} stored rows re-based by Yahoo in {file} "
+                                     f"({restated.index.min()} → {restated.index.max()}); the download replaces them")
+
+                    combined = pd.concat([raw_df, transf_df.loc[~transf_df.index.isin(raw_df.index)]])
                     combined = combined[~combined.index.duplicated(keep='first')]
                     combined.sort_index(inplace=True)
                     combined.to_parquet(transf_path)
-                    logging.info(f"✅ Appended new daily data and updated: {transf_path}")
+                    logging.info(f"✅ Master daily file updated: {transf_path}")
                 else:
                     logging.info(f"ℹ️ No new daily data found for {file}.")
 
